@@ -491,23 +491,36 @@ function ConfigMissing() {
 
 function SignIn() {
   const [email, setEmail] = useState("");
+  const [otp, setOtp] = useState("");
   const [sending, setSending] = useState(false);
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setSending(true);
     const supabase = getSupabase();
-    const { error } = await supabase!.auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: window.location.origin },
-    });
+    const { error } = otp.trim()
+      ? await supabase!.auth.verifyOtp({
+          email,
+          token: otp.trim(),
+          type: "email",
+        })
+      : await supabase!.auth.signInWithOtp({
+          email,
+          options: { emailRedirectTo: window.location.origin },
+        });
     setSending(false);
     if (error)
-      toast.error("Couldn’t send your sign-in link", {
-        description: error.message,
-      });
+      toast.error(
+        otp.trim()
+          ? "That code could not be verified"
+          : "Couldn’t send your sign-in link",
+        {
+          description: error.message,
+        },
+      );
+    else if (otp.trim()) toast.success("Welcome to Spenza");
     else
       toast.success("Check your email", {
-        description: "Your secure Spenza sign-in link is on its way.",
+        description: "Open the secure link or enter the code from your email.",
       });
   };
   return (
@@ -534,8 +547,27 @@ function SignIn() {
               placeholder="you@example.com"
             />
           </div>
+          <div className="field">
+            <label htmlFor="otp">Email code (optional)</label>
+            <input
+              id="otp"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={otp}
+              onChange={(event) =>
+                setOtp(event.target.value.replace(/\D/g, "").slice(0, 8))
+              }
+              placeholder="Enter the 8-digit code"
+            />
+          </div>
           <button className="primary-btn" disabled={sending}>
-            {sending ? "Sending…" : "Send magic link"}
+            {sending
+              ? otp
+                ? "Verifying…"
+                : "Sending…"
+              : otp
+                ? "Verify code"
+                : "Send magic link"}
           </button>
         </div>
         <Toaster theme="dark" position="top-center" richColors />
