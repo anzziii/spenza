@@ -219,10 +219,29 @@ export default function SpenzaApp() {
         if (user) setTimeout(() => void loadData(), 0);
       },
     );
-    if ("serviceWorker" in navigator)
-      navigator.serviceWorker
-        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+    if ("serviceWorker" in navigator) {
+      void navigator.serviceWorker
+        .getRegistrations()
+        .then(async (registrations) => {
+          const legacyWorker =
+            registrations.some((registration) =>
+              registration.active?.scriptURL.endsWith("/sw.js"),
+            ) && sessionStorage.getItem("spenza-sw-v2") !== "ready";
+          if (legacyWorker) {
+            await Promise.all(
+              registrations.map((registration) => registration.unregister()),
+            );
+            sessionStorage.setItem("spenza-sw-v2", "ready");
+            window.location.reload();
+            return;
+          }
+          await navigator.serviceWorker.register("/sw.js", {
+            scope: "/",
+            updateViaCache: "none",
+          });
+        })
         .catch(() => undefined);
+    }
     return () => listener.subscription.unsubscribe();
   }, [supabase, loadData]);
 
