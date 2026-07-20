@@ -16,7 +16,7 @@ export const getSupabase = () => {
     {
       auth: {
         flowType: "implicit",
-        detectSessionInUrl: true,
+        detectSessionInUrl: false,
         persistSession: true,
       },
     },
