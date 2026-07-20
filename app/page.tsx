@@ -182,14 +182,36 @@ export default function SpenzaApp() {
 
   useEffect(() => {
     if (!supabase) return;
-    supabase.auth
-      .getSession()
-      .then(({ data }: { data: { session: Session | null } }) => {
-        const user = data.session?.user;
-        setSessionUser(user ? { id: user.id, email: user.email } : null);
-        setLoading(false);
-        if (user) void loadData();
-      });
+    const bootstrapSession = async () => {
+      const hash = new URLSearchParams(window.location.hash.slice(1));
+      const accessToken = hash.get("access_token");
+      const refreshToken = hash.get("refresh_token");
+      let session: Session | null = null;
+
+      if (accessToken && refreshToken) {
+        const result = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        session = result.data.session;
+        window.history.replaceState(
+          {},
+          document.title,
+          window.location.pathname,
+        );
+        if (result.error)
+          toast.error("That sign-in link could not be verified");
+      } else {
+        const result = await supabase.auth.getSession();
+        session = result.data.session;
+      }
+
+      const user = session?.user;
+      setSessionUser(user ? { id: user.id, email: user.email } : null);
+      setLoading(false);
+      if (user) void loadData();
+    };
+    void bootstrapSession();
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event: AuthChangeEvent, session: Session | null) => {
         const user = session?.user;
