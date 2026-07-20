@@ -1,36 +1,58 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Spenza
 
-## Getting Started
+Spenza is a private, mobile-first personal balance and expense tracker. Add money first, then let everyday expenses, reserves, and category budgets show what is truly safe to spend.
 
-First, run the development server:
+## Features
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+- Current balance, safe-to-spend balance, income, expenses, and active reserves
+- Fast add-money and add-expense sheets with minor-unit money storage
+- Searchable activity history with edit, delete, duplicate, and type conversion
+- Monthly category budgets, daily allowance, and overspending states
+- Reserves that protect money without double-counting it as an expense
+- Email magic-link authentication and row-level security
+- Dark, light, and system themes
+- Validated JSON backup/restore and CSV export
+- Installable PWA with iPhone safe-area support and an offline app shell
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Stack
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Next.js App Router, TypeScript, Tailwind CSS, Supabase PostgreSQL/Auth, Zod, Lucide React, date-fns, Sonner, Vitest, Vercel.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Local setup
 
-## Learn More
+1. Install dependencies with `npm install`.
+2. Copy `.env.example` to `.env.local` and add the public Supabase values.
+3. Link the database with `npx supabase link --project-ref <project-ref>`.
+4. Apply migrations with `npx supabase db push`.
+5. Start with `npm run dev`.
 
-To learn more about Next.js, take a look at the following resources:
+## Environment variables
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `NEXT_PUBLIC_APP_URL`
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Never expose or commit a service-role key or database password.
 
-## Deploy on Vercel
+## Database
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+The initial migration creates profiles, categories, transactions, reserves, budgets, and app settings. UUID keys, indexes, update triggers, deterministic constraints, and row-level security are included. Currency values are stored as integer minor units.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Deployment
+
+Create a Vercel project, configure the three public environment variables for production and preview, and deploy the main branch. Add the production URL to Supabase Auth redirect URLs if using a custom domain.
+
+## PWA installation
+
+On iPhone, open Spenza in Safari, tap Share, then **Add to Home Screen**. The supplied manifest, Apple touch icon, maskable icon, and offline shell are included.
+
+## Backup and restore
+
+Settings → Data exports a versioned JSON backup or transaction CSV. JSON imports are schema-validated and show a record summary before writing.
+
+## Project structure
+
+- `app/` — interface, metadata, and global design system
+- `lib/` — finance calculations, validation, Supabase client, and shared types
+- `public/` — supplied brand and PWA assets
+- `supabase/migrations/` — relational schema and security policies
