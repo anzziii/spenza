@@ -38,10 +38,15 @@ export const metadata: Metadata = {
     description: "A premium personal balance and expense tracker.",
     type: "website",
     images: [
-      { url: "/spenza-og-image.png", width: 1200, height: 630, alt: "Spenza" },
+      {
+        url: "/spenza-app-icon-1024.png",
+        width: 1024,
+        height: 1024,
+        alt: "Spenza app icon",
+      },
     ],
   },
-  twitter: { card: "summary_large_image", images: ["/spenza-og-image.png"] },
+  twitter: { card: "summary", images: ["/spenza-app-icon-1024.png"] },
 };
 
 export const viewport = {
