@@ -261,6 +261,10 @@ export default function SpenzaApp() {
     document.documentElement.dataset.theme = theme;
   }, [appSettings.theme]);
 
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "auto" });
+  }, [tab]);
+
   const allTotals = useMemo(
     () => totals(transactions, reserves),
     [transactions, reserves],
@@ -324,7 +328,13 @@ export default function SpenzaApp() {
             aria-label="Open settings"
             onClick={() => setTab("settings")}
           >
-            {sessionUser.email?.slice(0, 1).toUpperCase() ?? "S"}
+            <Image
+              src="/spenza-mark-transparent.png"
+              width={28}
+              height={28}
+              alt=""
+              aria-hidden="true"
+            />
           </button>
         </header>
 
@@ -1189,6 +1199,7 @@ function SettingsScreen({
                 <div className="muted">Amounts are stored in minor units</div>
               </div>
               <select
+                aria-label="Currency"
                 value={settings.currency}
                 onChange={(event) =>
                   void update({ currency: event.target.value })
@@ -1206,6 +1217,7 @@ function SettingsScreen({
                 <div className="muted">Dark is the Spenza default</div>
               </div>
               <select
+                aria-label="Theme"
                 value={settings.theme}
                 onChange={(event) =>
                   void update({
@@ -1227,6 +1239,7 @@ function SettingsScreen({
               </div>
               <button
                 className={`switch ${settings.allow_negative_balance ? "on" : ""}`}
+                aria-label="Allow negative balance"
                 aria-pressed={settings.allow_negative_balance}
                 onClick={() =>
                   void update({
@@ -1244,6 +1257,7 @@ function SettingsScreen({
               </div>
               <button
                 className={`switch ${settings.hide_balance_by_default ? "on" : ""}`}
+                aria-label="Hide balance by default"
                 aria-pressed={settings.hide_balance_by_default}
                 onClick={() =>
                   void update({
@@ -1444,6 +1458,19 @@ function SheetFrame({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  useEffect(() => {
+    const previousOverflow = document.body.style.overflow;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [onClose]);
+
   return (
     <div
       className="overlay"
