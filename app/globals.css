@@ -104,7 +104,12 @@ textarea:focus-visible {
 }
 .stack {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+  min-width: 0;
+}
+.stack > * {
+  min-width: 0;
 }
 .card {
   background: var(--surface);
@@ -391,6 +396,17 @@ textarea:focus-visible {
   gap: 16px;
   padding: 14px 16px;
   background: var(--surface);
+}
+.setting > :first-child {
+  min-width: 0;
+}
+.setting > svg,
+.setting > .switch,
+.setting > select {
+  flex: 0 0 auto;
+}
+.setting .muted {
+  overflow-wrap: anywhere;
 }
 .setting select {
   border: 0;
