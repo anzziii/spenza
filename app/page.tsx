@@ -15,7 +15,6 @@ import {
   EyeOff,
   FileUp,
   Home,
-  LogOut,
   MoreHorizontal,
   Pencil,
   PiggyBank,
@@ -110,6 +109,7 @@ export default function SpenzaApp() {
     id: string;
     email?: string;
   } | null>(null);
+  const [accessError, setAccessError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("home");
   const [sheet, setSheet] = useState<Sheet>(null);
   const [transactionType, setTransactionType] =
@@ -206,6 +206,12 @@ export default function SpenzaApp() {
         session = result.data.session;
       }
 
+      if (!session) {
+        const result = await supabase.auth.signInAnonymously();
+        session = result.data.session;
+        if (result.error) setAccessError(result.error.message);
+      }
+
       const user = session?.user;
       setSessionUser(user ? { id: user.id, email: user.email } : null);
       setLoading(false);
@@ -287,7 +293,7 @@ export default function SpenzaApp() {
       </div>
     );
   if (!isSupabaseConfigured()) return <ConfigMissing />;
-  if (!sessionUser) return <SignIn />;
+  if (!sessionUser) return <AccessUnavailable message={accessError} />;
 
   const openTransaction = (type: TransactionType) => {
     setTransactionType(type);
@@ -371,7 +377,6 @@ export default function SpenzaApp() {
         )}
         {tab === "settings" && (
           <SettingsScreen
-            userEmail={sessionUser.email}
             settings={appSettings}
             setSettings={setAppSettings}
             categories={categories}
@@ -508,89 +513,19 @@ function ConfigMissing() {
   );
 }
 
-function SignIn() {
-  const [email, setEmail] = useState("");
-  const [otp, setOtp] = useState("");
-  const [sending, setSending] = useState(false);
-  const submit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setSending(true);
-    const supabase = getSupabase();
-    const { error } = otp.trim()
-      ? await supabase!.auth.verifyOtp({
-          email,
-          token: otp.trim(),
-          type: "email",
-        })
-      : await supabase!.auth.signInWithOtp({
-          email,
-          options: { emailRedirectTo: window.location.origin },
-        });
-    setSending(false);
-    if (error)
-      toast.error(
-        otp.trim()
-          ? "That code could not be verified"
-          : "Couldn’t send your sign-in link",
-        {
-          description: error.message,
-        },
-      );
-    else if (otp.trim()) toast.success("Welcome to Spenza");
-    else
-      toast.success("Check your email", {
-        description: "Open the secure link or enter the code from your email.",
-      });
-  };
+function AccessUnavailable({ message }: { message: string | null }) {
   return (
     <div className="auth">
-      <form className="auth-card" onSubmit={submit}>
+      <div className="auth-card">
         <Logo theme="dark" />
         <span className="eyebrow">Private by default</span>
-        <h1>
-          Your money.
-          <br />
-          Clear and calm.
-        </h1>
-        <p>Sign in with a one-time link. No password to remember.</p>
-        <div className="form-grid">
-          <div className="field">
-            <label htmlFor="email">Email address</label>
-            <input
-              id="email"
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(event) => setEmail(event.target.value)}
-              placeholder="you@example.com"
-            />
-          </div>
-          <div className="field">
-            <label htmlFor="otp">Email code (optional)</label>
-            <input
-              id="otp"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              value={otp}
-              onChange={(event) =>
-                setOtp(event.target.value.replace(/\D/g, "").slice(0, 8))
-              }
-              placeholder="Enter the 8-digit code"
-            />
-          </div>
-          <button className="primary-btn" disabled={sending}>
-            {sending
-              ? otp
-                ? "Verifying…"
-                : "Sending…"
-              : otp
-                ? "Verify code"
-                : "Send magic link"}
-          </button>
-        </div>
+        <h1>Couldn’t open Spenza.</h1>
+        <p>{message ?? "Please check your connection and try again."}</p>
+        <button className="primary-btn" onClick={() => window.location.reload()}>
+          Try again
+        </button>
         <Toaster theme="dark" position="top-center" richColors />
-      </form>
+      </div>
     </div>
   );
 }
@@ -1079,7 +1014,6 @@ function BudgetScreen({
 }
 
 function SettingsScreen({
-  userEmail,
   settings,
   setSettings,
   categories,
@@ -1088,7 +1022,6 @@ function SettingsScreen({
   budgets,
   onRefresh,
 }: {
-  userEmail?: string;
   settings: AppSettings;
   setSettings: (value: AppSettings) => void;
   categories: Category[];
@@ -1391,8 +1324,8 @@ function SettingsScreen({
           <div className="settings-group">
             <div className="setting">
               <span>
-                <strong>Signed in</strong>
-                <div className="muted">{userEmail}</div>
+                <strong>Private account</strong>
+                <div className="muted">No sign-in required</div>
               </span>
               <ShieldCheck className="income" size={20} />
             </div>
@@ -1414,16 +1347,6 @@ function SettingsScreen({
               </span>
               <span className="eyebrow">v1.0.0</span>
             </div>
-            <button
-              className="setting"
-              onClick={() => void supabase!.auth.signOut()}
-            >
-              <span>
-                <strong>Sign out</strong>
-                <div className="muted">Your data stays safely synced</div>
-              </span>
-              <LogOut size={19} />
-            </button>
           </div>
         </section>
         <section>
