@@ -87,6 +87,36 @@ textarea:focus-visible {
   gap: 16px;
   margin-bottom: clamp(32px, 5vw, 52px);
 }
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sync-chip {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, #f5b94c 30%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, #f5b94c 10%, var(--surface));
+  color: #f5c86b;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: inset 0 1px #ffffff0a;
+}
+.sync-chip.syncing svg {
+  animation: spin 0.9s linear infinite;
+}
+.sync-chip.pending {
+  border-color: color-mix(in srgb, var(--expense) 28%, var(--border));
+  background: color-mix(in srgb, var(--expense) 8%, var(--surface));
+  color: color-mix(in srgb, var(--expense) 82%, white);
+}
+.sync-indicator {
+  color: #f5c86b;
+}
 .logo {
   width: 128px;
   height: auto;
@@ -852,6 +882,12 @@ textarea:focus-visible {
   }
   .sheet {
     padding-inline: 18px;
+  }
+  .sync-chip {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+    font-size: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {

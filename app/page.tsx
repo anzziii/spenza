@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDollarSign,
+  CloudOff,
   Copy,
   Download,
   Eye,
@@ -20,6 +21,7 @@ import {
   PiggyBank,
   Plus,
   ReceiptText,
+  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -46,6 +48,15 @@ import {
   totals,
 } from "@/lib/finance";
 import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import {
+  commitMutation,
+  flushPendingMutations,
+  getLocalSnapshot,
+  getPendingMutations,
+  saveLocalSnapshot,
+  type FinanceSnapshot,
+  type SyncState,
+} from "@/lib/offline";
 import type {
   AppSettings,
   Budget,
@@ -125,9 +136,56 @@ export default function SpenzaApp() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | TransactionType>("all");
   const [balanceVisible, setBalanceVisible] = useState(true);
+  const [syncState, setSyncState] = useState<SyncState>(
+    typeof navigator === "undefined" || navigator.onLine ? "online" : "offline",
+  );
 
   const loadData = useCallback(async () => {
     if (!supabase) return;
+    const sessionResult = await supabase.auth.getSession();
+    const userId = sessionResult.data.session?.user.id;
+    if (!userId) return;
+
+    const applySnapshot = (snapshot: FinanceSnapshot) => {
+      setTransactions(snapshot.transactions);
+      setCategories(snapshot.categories);
+      setReserves(snapshot.reserves);
+      setBudgets(snapshot.budgets);
+      setAppSettings(snapshot.settings);
+      setBalanceVisible(!snapshot.settings.hide_balance_by_default);
+    };
+
+    let localSnapshot: FinanceSnapshot | null = null;
+    try {
+      localSnapshot = await getLocalSnapshot(userId);
+      if (localSnapshot) applySnapshot(localSnapshot);
+    } catch {
+      // Online sync still works if browser storage is temporarily unavailable.
+    }
+
+    if (!navigator.onLine) {
+      setSyncState("offline");
+      return;
+    }
+
+    const pending = await getPendingMutations(userId).catch(() => []);
+    if (pending.length) {
+      setSyncState("syncing");
+      const flushResult = await flushPendingMutations(supabase, userId);
+      if (flushResult.error) {
+        setSyncState("pending");
+        toast.error("Some offline changes are still waiting to sync", {
+          description: flushResult.error.message,
+        });
+        return;
+      }
+      if (flushResult.synced) {
+        toast.success(
+          `${flushResult.synced} offline ${flushResult.synced === 1 ? "change" : "changes"} synced`,
+        );
+      }
+    }
+
     const [
       txResult,
       categoryResult,
@@ -164,20 +222,33 @@ export default function SpenzaApp() {
       settingsResult,
     ].find((result) => result.error);
     if (failed?.error) {
-      toast.error("Couldn’t sync your money", {
-        description: failed.error.message,
-      });
+      if (localSnapshot) {
+        setSyncState("pending");
+        toast.error("Showing the copy saved on this device", {
+          description: "Spenza will try to sync again when the connection improves.",
+        });
+      } else {
+        toast.error("Couldn’t sync your money", {
+          description: failed.error.message,
+        });
+      }
       return;
     }
-    setTransactions((txResult.data ?? []) as Transaction[]);
-    setCategories((categoryResult.data ?? []) as Category[]);
-    setReserves((reserveResult.data ?? []) as Reserve[]);
-    setBudgets((budgetResult.data ?? []) as Budget[]);
-    if (settingsResult.data) {
-      const next = settingsResult.data as AppSettings;
-      setAppSettings(next);
-      setBalanceVisible(!next.hide_balance_by_default);
-    }
+    const snapshot: FinanceSnapshot = {
+      userId,
+      updatedAt: new Date().toISOString(),
+      transactions: (txResult.data ?? []) as Transaction[],
+      categories: (categoryResult.data ?? []) as Category[],
+      reserves: (reserveResult.data ?? []) as Reserve[],
+      budgets: (budgetResult.data ?? []) as Budget[],
+      settings: (settingsResult.data as AppSettings | null) ?? {
+        ...defaultSettings,
+        user_id: userId,
+      },
+    };
+    applySnapshot(snapshot);
+    await saveLocalSnapshot(snapshot).catch(() => undefined);
+    setSyncState("online");
   }, [supabase]);
 
   useEffect(() => {
@@ -227,29 +298,37 @@ export default function SpenzaApp() {
     );
     if ("serviceWorker" in navigator) {
       void navigator.serviceWorker
-        .getRegistrations()
-        .then(async (registrations) => {
-          const legacyWorker =
-            registrations.some((registration) =>
-              registration.active?.scriptURL.endsWith("/sw.js"),
-            ) && sessionStorage.getItem("spenza-sw-v2") !== "ready";
-          if (legacyWorker) {
-            await Promise.all(
-              registrations.map((registration) => registration.unregister()),
-            );
-            sessionStorage.setItem("spenza-sw-v2", "ready");
-            window.location.reload();
-            return;
-          }
-          await navigator.serviceWorker.register("/sw.js", {
+        .register("/sw.js", {
             scope: "/",
             updateViaCache: "none",
-          });
         })
+        .then((registration) => registration.update())
         .catch(() => undefined);
     }
+    void navigator.storage?.persist?.().catch(() => undefined);
     return () => listener.subscription.unsubscribe();
   }, [supabase, loadData]);
+
+  useEffect(() => {
+    const handleOffline = () => setSyncState("offline");
+    const handleOnline = () => {
+      setSyncState("syncing");
+      void loadData();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) {
+        void loadData();
+      }
+    };
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("online", handleOnline);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", handleOnline);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [loadData]);
 
   useEffect(() => {
     const theme =
@@ -323,19 +402,39 @@ export default function SpenzaApp() {
             <Logo theme={appSettings.theme} />
             <span className="sr-only">Personal finance tracker</span>
           </div>
-          <button
-            className="avatar"
-            aria-label="Open settings"
-            onClick={() => setTab("settings")}
-          >
-            <Image
-              src="/spenza-mark-transparent.png"
-              width={28}
-              height={28}
-              alt=""
-              aria-hidden="true"
-            />
-          </button>
+          <div className="topbar-actions">
+            {syncState !== "online" && (
+              <span
+                className={`sync-chip ${syncState}`}
+                role="status"
+                aria-live="polite"
+              >
+                {syncState === "syncing" ? (
+                  <RefreshCw size={14} aria-hidden="true" />
+                ) : (
+                  <CloudOff size={14} aria-hidden="true" />
+                )}
+                {syncState === "offline"
+                  ? "Offline"
+                  : syncState === "pending"
+                    ? "Needs sync"
+                    : "Syncing"}
+              </span>
+            )}
+            <button
+              className="avatar"
+              aria-label="Open settings"
+              onClick={() => setTab("settings")}
+            >
+              <Image
+                src="/spenza-mark-transparent.png"
+                width={28}
+                height={28}
+                alt=""
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         </header>
 
         {tab === "home" && (
@@ -387,6 +486,7 @@ export default function SpenzaApp() {
         )}
         {tab === "settings" && (
           <SettingsScreen
+            syncState={syncState}
             settings={appSettings}
             setSettings={setAppSettings}
             categories={categories}
@@ -467,6 +567,7 @@ export default function SpenzaApp() {
       {sheet === "transaction-detail" && selectedTransaction && (
         <TransactionDetail
           item={selectedTransaction}
+          categories={categories}
           settings={appSettings}
           onClose={() => setSheet(null)}
           onEdit={() => {
@@ -853,14 +954,21 @@ function BudgetScreen({
     item: Reserve,
     status: "released" | "paid",
   ) => {
-    const { error } = await supabase!
-      .from("reserves")
-      .update({ status })
-      .eq("id", item.id);
-    if (error) toast.error(error.message);
+    const result = await commitMutation(supabase!, {
+      userId: settings.user_id,
+      table: "reserves",
+      operation: "update",
+      payload: { status },
+      filters: { id: item.id },
+    });
+    if (result.error) toast.error(result.error.message);
     else {
       toast.success(
-        status === "paid" ? "Reserve marked paid" : "Money released",
+        result.queued
+          ? "Saved offline · waiting to sync"
+          : status === "paid"
+            ? "Reserve marked paid"
+            : "Money released",
       );
       await onRefresh();
     }
@@ -1024,6 +1132,7 @@ function BudgetScreen({
 }
 
 function SettingsScreen({
+  syncState,
   settings,
   setSettings,
   categories,
@@ -1032,6 +1141,7 @@ function SettingsScreen({
   budgets,
   onRefresh,
 }: {
+  syncState: SyncState;
   settings: AppSettings;
   setSettings: (value: AppSettings) => void;
   categories: Category[];
@@ -1042,14 +1152,26 @@ function SettingsScreen({
 }) {
   const supabase = getSupabase();
   const update = async (patch: Partial<AppSettings>) => {
+    const previous = settings;
     const next = { ...settings, ...patch };
     setSettings(next);
-    const { error } = await supabase!
-      .from("app_settings")
-      .update(patch)
-      .eq("user_id", settings.user_id);
-    if (error) toast.error("Setting not saved", { description: error.message });
-    else toast.success("Setting saved");
+    const result = await commitMutation(supabase!, {
+      userId: settings.user_id,
+      table: "app_settings",
+      operation: "update",
+      payload: patch,
+      filters: { user_id: settings.user_id },
+    });
+    if (result.error) {
+      setSettings(previous);
+      toast.error("Setting not saved", {
+        description: result.error.message,
+      });
+    } else {
+      toast.success(
+        result.queued ? "Saved offline · waiting to sync" : "Setting saved",
+      );
+    }
   };
   const download = (name: string, body: string, type: string) => {
     const url = URL.createObjectURL(new Blob([body], { type }));
@@ -1108,36 +1230,70 @@ function SettingsScreen({
       )
         return;
       const userId = settings.user_id;
+      const now = new Date().toISOString();
       const txRows = parsed.transactions.map((entry) => {
         const { id, ...item } = entry;
         void id;
-        return { ...item, user_id: userId };
+        return {
+          ...item,
+          id: crypto.randomUUID(),
+          user_id: userId,
+          created_at: now,
+          updated_at: now,
+        };
       });
       const reserveRows = parsed.reserves.map((entry) => {
         const { id, ...item } = entry;
         void id;
-        return { ...item, user_id: userId };
+        return {
+          ...item,
+          id: crypto.randomUUID(),
+          user_id: userId,
+          created_at: now,
+          updated_at: now,
+        };
       });
       const budgetRows = parsed.budgets.map((item) => ({
         ...item,
+        id: crypto.randomUUID(),
         user_id: userId,
+        created_at: now,
+        updated_at: now,
       }));
-      const results = await Promise.all([
+      const mutations = [
         txRows.length
-          ? supabase!.from("transactions").insert(txRows)
-          : Promise.resolve({ error: null }),
+          ? await commitMutation(supabase!, {
+              userId,
+              table: "transactions",
+              operation: "insert",
+              payload: txRows,
+            })
+          : null,
         reserveRows.length
-          ? supabase!.from("reserves").insert(reserveRows)
-          : Promise.resolve({ error: null }),
+          ? await commitMutation(supabase!, {
+              userId,
+              table: "reserves",
+              operation: "insert",
+              payload: reserveRows,
+            })
+          : null,
         budgetRows.length
-          ? supabase!
-              .from("budgets")
-              .upsert(budgetRows, { onConflict: "user_id,category_id,month" })
-          : Promise.resolve({ error: null }),
-      ]);
-      const failed = results.find((item) => item.error);
+          ? await commitMutation(supabase!, {
+              userId,
+              table: "budgets",
+              operation: "upsert",
+              payload: budgetRows,
+              onConflict: "user_id,category_id,month",
+            })
+          : null,
+      ].filter((result) => result !== null);
+      const failed = mutations.find((result) => result.error);
       if (failed?.error) throw failed.error;
-      toast.success("Backup imported");
+      toast.success(
+        mutations.some((result) => result.queued)
+          ? "Backup saved offline · waiting to sync"
+          : "Backup imported",
+      );
       await onRefresh();
     } catch (error) {
       toast.error("Invalid backup", {
@@ -1155,31 +1311,54 @@ function SettingsScreen({
       ) !== "RESET"
     )
       return;
-    const results = await Promise.all([
-      supabase!.from("transactions").delete().eq("user_id", settings.user_id),
-      supabase!.from("reserves").delete().eq("user_id", settings.user_id),
-      supabase!.from("budgets").delete().eq("user_id", settings.user_id),
-    ]);
+    const results = await Promise.all(
+      (["transactions", "reserves", "budgets"] as const).map((table) =>
+        commitMutation(supabase!, {
+          userId: settings.user_id,
+          table,
+          operation: "delete",
+          filters: { user_id: settings.user_id },
+        }),
+      ),
+    );
     const failed = results.find((item) => item.error);
     if (failed?.error) toast.error(failed.error.message);
     else {
-      toast.success("All financial records reset");
+      toast.success(
+        results.some((result) => result.queued)
+          ? "Reset saved offline · waiting to sync"
+          : "All financial records reset",
+      );
       await onRefresh();
     }
   };
   const addCategory = async () => {
     const name = window.prompt("New expense category name");
     if (!name?.trim()) return;
-    const { error } = await supabase!.from("categories").insert({
-      user_id: settings.user_id,
-      name: name.trim(),
-      type: "expense",
-      icon: "circle-dollar-sign",
-      sort_order: 999,
+    const now = new Date().toISOString();
+    const result = await commitMutation(supabase!, {
+      userId: settings.user_id,
+      table: "categories",
+      operation: "insert",
+      payload: {
+        id: crypto.randomUUID(),
+        user_id: settings.user_id,
+        name: name.trim(),
+        type: "expense",
+        icon: "circle-dollar-sign",
+        sort_order: 999,
+        active: true,
+        created_at: now,
+        updated_at: now,
+      },
     });
-    if (error) toast.error(error.message);
+    if (result.error) toast.error(result.error.message);
     else {
-      toast.success("Category added");
+      toast.success(
+        result.queued
+          ? "Category saved offline · waiting to sync"
+          : "Category added",
+      );
       await onRefresh();
     }
   };
@@ -1345,12 +1524,33 @@ function SettingsScreen({
             </div>
             <div className="setting">
               <span>
-                <strong>Database</strong>
+                <strong>Offline access</strong>
                 <div className="muted">
-                  Supabase connected · synced just now
+                  Records stay on this device and upload when connected
                 </div>
               </span>
-              <span className="income">●</span>
+              <CloudOff className="muted" size={20} />
+            </div>
+            <div className="setting">
+              <span>
+                <strong>Database</strong>
+                <div className="muted">
+                  {syncState === "offline"
+                    ? "Offline · changes stay safely on this device"
+                    : syncState === "syncing"
+                      ? "Uploading saved changes…"
+                      : syncState === "pending"
+                        ? "Connected · some changes still need to sync"
+                        : "Supabase connected · saved locally too"}
+                </div>
+              </span>
+              <span
+                className={
+                  syncState === "online" ? "income" : "sync-indicator"
+                }
+              >
+                ●
+              </span>
             </div>
             <div className="setting">
               <span>
@@ -1586,22 +1786,40 @@ function TransactionSheet({
     }
     setSaving(true);
     const supabase = getSupabase()!;
-    const { data: userData } = await supabase.auth.getUser();
-    const query = editing
-      ? supabase.from("transactions").update(result.data).eq("id", editing.id)
-      : supabase
-          .from("transactions")
-          .insert({ ...result.data, user_id: userData.user!.id });
-    const { error: saveError } = await query;
+    const session = await supabase.auth.getSession();
+    const userId = session.data.session?.user.id;
+    if (!userId) {
+      setSaving(false);
+      setError("Spenza could not access your private account.");
+      return;
+    }
+    const now = new Date().toISOString();
+    const mutationResult = await commitMutation(supabase, {
+      userId,
+      table: "transactions",
+      operation: editing ? "update" : "insert",
+      payload: editing
+        ? result.data
+        : {
+            ...result.data,
+            id: crypto.randomUUID(),
+            user_id: userId,
+            created_at: now,
+            updated_at: now,
+          },
+      filters: editing ? { id: editing.id } : undefined,
+    });
     setSaving(false);
-    if (saveError) setError(saveError.message);
+    if (mutationResult.error) setError(mutationResult.error.message);
     else {
       toast.success(
-        editing
-          ? "Transaction updated"
-          : type === "income"
-            ? "Money added"
-            : "Expense saved",
+        mutationResult.queued
+          ? "Saved offline · waiting to sync"
+          : editing
+            ? "Transaction updated"
+            : type === "income"
+              ? "Money added"
+              : "Expense saved",
       );
       await onSaved();
       onClose();
@@ -1729,13 +1947,33 @@ function ReserveSheet({
       return;
     }
     const supabase = getSupabase()!;
-    const { data } = await supabase.auth.getUser();
-    const { error: saveError } = await supabase
-      .from("reserves")
-      .insert({ ...parsed.data, user_id: data.user!.id });
-    if (saveError) setError(saveError.message);
+    const session = await supabase.auth.getSession();
+    const userId = session.data.session?.user.id;
+    if (!userId) {
+      setError("Spenza could not access your private account.");
+      return;
+    }
+    const now = new Date().toISOString();
+    const mutationResult = await commitMutation(supabase, {
+      userId,
+      table: "reserves",
+      operation: "insert",
+      payload: {
+        ...parsed.data,
+        id: crypto.randomUUID(),
+        user_id: userId,
+        status: "active",
+        created_at: now,
+        updated_at: now,
+      },
+    });
+    if (mutationResult.error) setError(mutationResult.error.message);
     else {
-      toast.success("Money reserved");
+      toast.success(
+        mutationResult.queued
+          ? "Reserve saved offline · waiting to sync"
+          : "Money reserved",
+      );
       await onSaved();
       onClose();
     }
@@ -1817,16 +2055,34 @@ function BudgetSheet({
       return;
     }
     const supabase = getSupabase()!;
-    const { data } = await supabase.auth.getUser();
-    const { error: saveError } = await supabase.from("budgets").insert({
-      user_id: data.user!.id,
-      category_id: categoryId,
-      amount_minor: toMinor(amount),
-      month,
+    const session = await supabase.auth.getSession();
+    const userId = session.data.session?.user.id;
+    if (!userId) {
+      setError("Spenza could not access your private account.");
+      return;
+    }
+    const now = new Date().toISOString();
+    const mutationResult = await commitMutation(supabase, {
+      userId,
+      table: "budgets",
+      operation: "insert",
+      payload: {
+        id: crypto.randomUUID(),
+        user_id: userId,
+        category_id: categoryId,
+        amount_minor: toMinor(amount),
+        month,
+        created_at: now,
+        updated_at: now,
+      },
     });
-    if (saveError) setError(saveError.message);
+    if (mutationResult.error) setError(mutationResult.error.message);
     else {
-      toast.success("Budget added");
+      toast.success(
+        mutationResult.queued
+          ? "Budget saved offline · waiting to sync"
+          : "Budget added",
+      );
       await onSaved();
       onClose();
     }
@@ -1877,12 +2133,14 @@ function BudgetSheet({
 
 function TransactionDetail({
   item,
+  categories,
   settings,
   onClose,
   onEdit,
   onChanged,
 }: {
   item: Transaction;
+  categories: Category[];
   settings: AppSettings;
   onClose: () => void;
   onEdit: () => void;
@@ -1891,13 +2149,19 @@ function TransactionDetail({
   const supabase = getSupabase()!;
   const remove = async () => {
     if (!window.confirm("Delete this transaction?")) return;
-    const { error } = await supabase
-      .from("transactions")
-      .delete()
-      .eq("id", item.id);
-    if (error) toast.error(error.message);
+    const result = await commitMutation(supabase, {
+      userId: item.user_id,
+      table: "transactions",
+      operation: "delete",
+      filters: { id: item.id },
+    });
+    if (result.error) toast.error(result.error.message);
     else {
-      toast.success("Transaction deleted");
+      toast.success(
+        result.queued
+          ? "Deletion saved offline · waiting to sync"
+          : "Transaction deleted",
+      );
       await onChanged();
       onClose();
     }
@@ -1908,35 +2172,51 @@ function TransactionDetail({
     void category;
     void created_at;
     void updated_at;
-    const { error } = await supabase
-      .from("transactions")
-      .insert({ ...copy, transaction_date: format(new Date(), "yyyy-MM-dd") });
-    if (error) toast.error(error.message);
+    const now = new Date().toISOString();
+    const result = await commitMutation(supabase, {
+      userId: item.user_id,
+      table: "transactions",
+      operation: "insert",
+      payload: {
+        ...copy,
+        id: crypto.randomUUID(),
+        transaction_date: format(new Date(), "yyyy-MM-dd"),
+        created_at: now,
+        updated_at: now,
+      },
+    });
+    if (result.error) toast.error(result.error.message);
     else {
-      toast.success("Transaction duplicated");
+      toast.success(
+        result.queued
+          ? "Copy saved offline · waiting to sync"
+          : "Transaction duplicated",
+      );
       await onChanged();
       onClose();
     }
   };
   const convert = async () => {
     const next = item.type === "income" ? "expense" : "income";
-    const matching = await supabase
-      .from("categories")
-      .select("id")
-      .eq("type", next)
-      .limit(1)
-      .single();
-    if (matching.error) {
+    const matching = categories.find((category) => category.type === next);
+    if (!matching) {
       toast.error("No matching category available");
       return;
     }
-    const { error } = await supabase
-      .from("transactions")
-      .update({ type: next, category_id: matching.data.id })
-      .eq("id", item.id);
-    if (error) toast.error(error.message);
+    const result = await commitMutation(supabase, {
+      userId: item.user_id,
+      table: "transactions",
+      operation: "update",
+      payload: { type: next, category_id: matching.id },
+      filters: { id: item.id },
+    });
+    if (result.error) toast.error(result.error.message);
     else {
-      toast.success(`Converted to ${next}`);
+      toast.success(
+        result.queued
+          ? "Conversion saved offline · waiting to sync"
+          : `Converted to ${next}`,
+      );
       await onChanged();
       onClose();
     }
