@@ -1,13 +1,32 @@
-const CACHE = "spenza-shell-v3";
+const CACHE = "spenza-shell-v4";
 const SHELL = [
   "/",
   "/manifest.webmanifest",
+  "/apple-touch-icon.png",
+  "/favicon.ico",
+  "/favicon-16x16.png",
+  "/favicon-32x32.png",
+  "/favicon-48x48.png",
   "/icon-192.png",
   "/icon-512.png",
+  "/maskable-icon-512.png",
+  "/spenza-app-icon-1024.png",
   "/spenza-mark-transparent.png",
   "/spenza-logo-dark-transparent.png",
   "/spenza-logo-light-transparent.png",
 ];
+
+const localImageSource = (url) => {
+  if (url.pathname !== "/_next/image") return null;
+
+  const source = url.searchParams.get("url");
+  if (!source) return null;
+
+  const sourceUrl = new URL(source, self.location.origin);
+  if (sourceUrl.origin !== self.location.origin) return null;
+
+  return sourceUrl.pathname;
+};
 
 const cacheAppShell = async () => {
   const cache = await caches.open(CACHE);
@@ -67,16 +86,30 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    caches.match(event.request).then((cached) => {
+    caches.match(event.request).then(async (cached) => {
       if (cached) return cached;
-      return fetch(event.request).then((response) => {
+
+      const source = localImageSource(url);
+      if (source) {
+        const original = await caches.match(source);
+        if (original) return original;
+      }
+
+      try {
+        const response = await fetch(event.request);
         if (!response.ok) return response;
         const copy = response.clone();
         event.waitUntil(
           caches.open(CACHE).then((cache) => cache.put(event.request, copy)),
         );
         return response;
-      });
+      } catch (error) {
+        if (source) {
+          const original = await caches.match(source);
+          if (original) return original;
+        }
+        throw error;
+      }
     }),
   );
 });

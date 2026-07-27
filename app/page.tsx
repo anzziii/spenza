@@ -108,7 +108,8 @@ function Logo({ theme }: { theme: AppSettings["theme"] }) {
       width={460}
       height={142}
       alt="Spenza"
-      priority
+      preload
+      unoptimized
     />
   );
 }
@@ -432,6 +433,7 @@ export default function SpenzaApp() {
                 height={28}
                 alt=""
                 aria-hidden="true"
+                unoptimized
               />
             </button>
           </div>
