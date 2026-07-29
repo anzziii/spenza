@@ -9,7 +9,7 @@ Spenza is a private, mobile-first personal balance and expense tracker. Add mone
 - Searchable activity history with edit, delete, duplicate, and type conversion
 - Monthly category budgets, daily allowance, and overspending states
 - Reserves that protect money without double-counting it as an expense
-- Email magic-link authentication and row-level security
+- Private per-person accounts with optional email/password protection and row-level security
 - Dark, light, and system themes
 - Validated JSON backup/restore and CSV export
 - Installable PWA with iPhone safe-area support and an offline app shell
@@ -49,6 +49,10 @@ On iPhone, open Spenza in Safari, tap Share, then **Add to Home Screen**. The su
 ## Backup and restore
 
 Settings → Data exports a versioned JSON backup or transaction CSV. JSON imports are schema-validated and show a record summary before writing.
+
+## Accounts
+
+Spenza starts with a private anonymous account so it can be used immediately. In Settings → Account, the current account can be upgraded in place with a profile name and verified email, then protected with a password. This preserves the existing user ID and all linked financial records. On a clean device, use **Already protected? Sign in** to restore that person's private data.
 
 ## Project structure
 

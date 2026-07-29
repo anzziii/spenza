@@ -568,6 +568,99 @@ textarea:focus-visible {
   padding: 9px 11px;
   font-weight: 620;
 }
+.account-badge {
+  border: 1px solid color-mix(in srgb, #f2bd57 36%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, #f2bd57 10%, transparent);
+  color: #f2c86d;
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 760;
+  letter-spacing: 0.035em;
+}
+.account-badge.protected {
+  border-color: color-mix(in srgb, var(--lime) 34%, var(--border));
+  background: color-mix(in srgb, var(--lime) 9%, transparent);
+  color: var(--lime);
+}
+.account-card {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 23px;
+  background:
+    radial-gradient(circle at 95% 0%, color-mix(in srgb, var(--lime) 9%, transparent), transparent 38%),
+    var(--surface);
+  box-shadow:
+    inset 0 1px #ffffff0b,
+    var(--soft-shadow);
+}
+.account-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 18px;
+}
+.account-summary strong {
+  display: block;
+  letter-spacing: -0.015em;
+}
+.account-summary p {
+  margin: 5px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.account-icon {
+  width: 42px;
+  height: 42px;
+  flex: 0 0 42px;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--lime) 24%, var(--border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--lime) 8%, var(--elevated));
+  color: var(--lime);
+}
+.account-form {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--elevated) 34%, transparent);
+}
+.account-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  width: 100%;
+}
+.account-note,
+.account-warning {
+  margin: -2px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.account-note {
+  color: var(--muted);
+}
+.account-warning {
+  border: 1px solid color-mix(in srgb, #f2bd57 28%, var(--border));
+  border-radius: 13px;
+  background: color-mix(in srgb, #f2bd57 7%, transparent);
+  color: #e6c178;
+  padding: 11px 12px;
+}
+.account-link {
+  justify-self: center;
+}
+.account-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.account-actions .text-btn {
+  padding: 6px 0;
+}
 .switch {
   width: 48px;
   height: 28px;

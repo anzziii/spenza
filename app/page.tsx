@@ -16,6 +16,9 @@ import {
   EyeOff,
   FileUp,
   Home,
+  KeyRound,
+  LogIn,
+  Mail,
   MoreHorizontal,
   Pencil,
   PiggyBank,
@@ -27,13 +30,18 @@ import {
   ShieldCheck,
   Trash2,
   Utensils,
+  UserRound,
   WalletCards,
   X,
 } from "lucide-react";
 import { format, isToday, isYesterday, parseISO, startOfMonth } from "date-fns";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Toaster, toast } from "sonner";
-import type { AuthChangeEvent, Session } from "@supabase/supabase-js";
+import type {
+  AuthChangeEvent,
+  Session,
+  User,
+} from "@supabase/supabase-js";
 import {
   backupSchema,
   reserveSchema,
@@ -69,6 +77,23 @@ import type {
 type Tab = "home" | "activity" | "budget" | "settings";
 type Sheet =
   "transaction" | "reserve" | "budget" | "transaction-detail" | "quick" | null;
+type SessionUser = {
+  id: string;
+  email?: string;
+  displayName?: string;
+  isAnonymous: boolean;
+};
+
+const sessionUserFrom = (user: User | null): SessionUser | null => {
+  if (!user) return null;
+  const displayName = user.user_metadata?.display_name;
+  return {
+    id: user.id,
+    email: user.email,
+    displayName: typeof displayName === "string" ? displayName : undefined,
+    isAnonymous: user.is_anonymous ?? !user.email,
+  };
+};
 
 const defaultSettings: AppSettings = {
   user_id: "",
@@ -117,10 +142,7 @@ function Logo({ theme }: { theme: AppSettings["theme"] }) {
 export default function SpenzaApp() {
   const supabase = getSupabase();
   const [loading, setLoading] = useState(isSupabaseConfigured());
-  const [sessionUser, setSessionUser] = useState<{
-    id: string;
-    email?: string;
-  } | null>(null);
+  const [sessionUser, setSessionUser] = useState<SessionUser | null>(null);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("home");
   const [sheet, setSheet] = useState<Sheet>(null);
@@ -284,16 +306,16 @@ export default function SpenzaApp() {
         if (result.error) setAccessError(result.error.message);
       }
 
-      const user = session?.user;
-      setSessionUser(user ? { id: user.id, email: user.email } : null);
+      const user = session?.user ?? null;
+      setSessionUser(sessionUserFrom(user));
       setLoading(false);
       if (user) void loadData();
     };
     void bootstrapSession();
     const { data: listener } = supabase.auth.onAuthStateChange(
       (_event: AuthChangeEvent, session: Session | null) => {
-        const user = session?.user;
-        setSessionUser(user ? { id: user.id, email: user.email } : null);
+        const user = session?.user ?? null;
+        setSessionUser(sessionUserFrom(user));
         if (user) setTimeout(() => void loadData(), 0);
       },
     );
@@ -488,6 +510,8 @@ export default function SpenzaApp() {
         )}
         {tab === "settings" && (
           <SettingsScreen
+            key={`${sessionUser.id}:${sessionUser.isAnonymous}`}
+            account={sessionUser}
             syncState={syncState}
             settings={appSettings}
             setSettings={setAppSettings}
@@ -1134,6 +1158,7 @@ function BudgetScreen({
 }
 
 function SettingsScreen({
+  account,
   syncState,
   settings,
   setSettings,
@@ -1143,6 +1168,7 @@ function SettingsScreen({
   budgets,
   onRefresh,
 }: {
+  account: SessionUser;
   syncState: SyncState;
   settings: AppSettings;
   setSettings: (value: AppSettings) => void;
@@ -1153,6 +1179,126 @@ function SettingsScreen({
   onRefresh: () => Promise<void>;
 }) {
   const supabase = getSupabase();
+  const [accountMode, setAccountMode] = useState<
+    "protect" | "signin" | "password"
+  >(account.isAnonymous ? "protect" : "password");
+  const [displayName, setDisplayName] = useState(account.displayName ?? "");
+  const [accountEmail, setAccountEmail] = useState(account.email ?? "");
+  const [accountPassword, setAccountPassword] = useState("");
+  const [accountBusy, setAccountBusy] = useState(false);
+  const hasFinancialData =
+    transactions.length > 0 || reserves.length > 0 || budgets.length > 0;
+
+  const accountError = (error: { message: string }) => {
+    const manualLinking = /manual linking|identity.*link/i.test(error.message);
+    toast.error("Account could not be updated", {
+      description: manualLinking
+        ? "Account protection is being enabled. Please try again shortly."
+        : error.message,
+    });
+  };
+
+  const protectAccount = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!navigator.onLine) {
+      toast.error("Connect to the internet to protect your account");
+      return;
+    }
+    const name = displayName.trim();
+    const email = accountEmail.trim().toLowerCase();
+    if (!name || !email) return;
+    setAccountBusy(true);
+    const result = await supabase!.auth.updateUser(
+      {
+        email,
+        data: { display_name: name },
+      },
+      { emailRedirectTo: window.location.origin },
+    );
+    if (result.error) {
+      accountError(result.error);
+      setAccountBusy(false);
+      return;
+    }
+    const profileResult = await supabase!
+      .from("profiles")
+      .update({ display_name: name })
+      .eq("id", account.id);
+    setAccountBusy(false);
+    if (profileResult.error) {
+      toast.error("Your login email was saved, but the profile name was not", {
+        description: profileResult.error.message,
+      });
+      return;
+    }
+    toast.success("Check your email to protect this account", {
+      description:
+        "Open the confirmation link on this device. Your existing records will stay attached.",
+      duration: 9000,
+    });
+  };
+
+  const signIn = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (hasFinancialData) {
+      toast.error("Protect this account instead", {
+        description:
+          "This device already has financial records. Signing into another account is blocked so nothing is left behind.",
+      });
+      setAccountMode("protect");
+      return;
+    }
+    setAccountBusy(true);
+    const result = await supabase!.auth.signInWithPassword({
+      email: accountEmail.trim().toLowerCase(),
+      password: accountPassword,
+    });
+    setAccountBusy(false);
+    if (result.error) {
+      toast.error("Could not sign in", { description: result.error.message });
+      return;
+    }
+    setAccountPassword("");
+    toast.success("Signed in · loading your private records");
+  };
+
+  const setPassword = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (accountPassword.length < 8) {
+      toast.error("Use at least 8 characters for your password");
+      return;
+    }
+    setAccountBusy(true);
+    const result = await supabase!.auth.updateUser({
+      password: accountPassword,
+    });
+    setAccountBusy(false);
+    if (result.error) {
+      toast.error("Password not saved", { description: result.error.message });
+      return;
+    }
+    setAccountPassword("");
+    toast.success("Password saved · this account can now be used on any device");
+  };
+
+  const sendPasswordReset = async () => {
+    const email = accountEmail.trim().toLowerCase();
+    if (!email) {
+      toast.error("Enter your email first");
+      return;
+    }
+    setAccountBusy(true);
+    const result = await supabase!.auth.resetPasswordForEmail(email, {
+      redirectTo: window.location.origin,
+    });
+    setAccountBusy(false);
+    if (result.error) {
+      toast.error("Reset email not sent", { description: result.error.message });
+      return;
+    }
+    toast.success("Password reset email sent");
+  };
+
   const update = async (patch: Partial<AppSettings>) => {
     const previous = settings;
     const next = { ...settings, ...patch };
@@ -1371,6 +1517,179 @@ function SettingsScreen({
       <div className="stack">
         <section>
           <div className="section-head">
+            <h2>Account</h2>
+            <span className={`account-badge ${account.isAnonymous ? "" : "protected"}`}>
+              {account.isAnonymous ? "Temporary" : "Protected"}
+            </span>
+          </div>
+          <div className="account-card">
+            <div className="account-summary">
+              <span className="account-icon">
+                {account.isAnonymous ? (
+                  <UserRound size={21} />
+                ) : (
+                  <ShieldCheck size={21} />
+                )}
+              </span>
+              <div>
+                <strong>
+                  {account.displayName ||
+                    account.email ||
+                    "Your private Spenza account"}
+                </strong>
+                <p className="muted">
+                  {account.isAnonymous
+                    ? "Your records are private, but access currently depends on this device."
+                    : `${account.email} · Your records can be restored on another device.`}
+                </p>
+              </div>
+            </div>
+
+            {account.isAnonymous && accountMode === "protect" && (
+              <form className="account-form" onSubmit={protectAccount}>
+                <div className="field">
+                  <label htmlFor="profile-name">Profile name</label>
+                  <input
+                    id="profile-name"
+                    value={displayName}
+                    onChange={(event) => setDisplayName(event.target.value)}
+                    autoComplete="name"
+                    maxLength={60}
+                    placeholder="Your name"
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="protect-email">Email</label>
+                  <input
+                    id="protect-email"
+                    type="email"
+                    value={accountEmail}
+                    onChange={(event) => setAccountEmail(event.target.value)}
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    required
+                  />
+                </div>
+                <button
+                  className="primary-btn account-primary"
+                  disabled={accountBusy}
+                  type="submit"
+                >
+                  <Mail size={18} />
+                  {accountBusy ? "Sending…" : "Protect my existing data"}
+                </button>
+                <p className="account-note">
+                  We upgrade this exact account—your balances, history and
+                  offline records do not move.
+                </p>
+                <button
+                  className="text-btn account-link"
+                  type="button"
+                  onClick={() => setAccountMode("signin")}
+                >
+                  Already protected? Sign in
+                </button>
+              </form>
+            )}
+
+            {account.isAnonymous && accountMode === "signin" && (
+              <form className="account-form" onSubmit={signIn}>
+                <div className="field">
+                  <label htmlFor="signin-email">Email</label>
+                  <input
+                    id="signin-email"
+                    type="email"
+                    value={accountEmail}
+                    onChange={(event) => setAccountEmail(event.target.value)}
+                    autoComplete="username"
+                    required
+                  />
+                </div>
+                <div className="field">
+                  <label htmlFor="signin-password">Password</label>
+                  <input
+                    id="signin-password"
+                    type="password"
+                    value={accountPassword}
+                    onChange={(event) => setAccountPassword(event.target.value)}
+                    autoComplete="current-password"
+                    required
+                  />
+                </div>
+                <button
+                  className="primary-btn account-primary"
+                  disabled={accountBusy || hasFinancialData}
+                  type="submit"
+                >
+                  <LogIn size={18} />
+                  {accountBusy ? "Signing in…" : "Sign in"}
+                </button>
+                {hasFinancialData && (
+                  <p className="account-warning">
+                    This device already contains records. Protect this account
+                    first so they cannot be left behind.
+                  </p>
+                )}
+                <div className="account-actions">
+                  <button
+                    className="text-btn"
+                    type="button"
+                    onClick={() => setAccountMode("protect")}
+                  >
+                    Protect this account
+                  </button>
+                  <button
+                    className="text-btn muted"
+                    type="button"
+                    disabled={accountBusy}
+                    onClick={() => void sendPasswordReset()}
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {!account.isAnonymous && (
+              <form className="account-form" onSubmit={setPassword}>
+                <div className="field">
+                  <label htmlFor="account-password">
+                    Set or change password
+                  </label>
+                  <input
+                    id="account-password"
+                    type="password"
+                    value={accountPassword}
+                    onChange={(event) => setAccountPassword(event.target.value)}
+                    autoComplete="new-password"
+                    minLength={8}
+                    placeholder="At least 8 characters"
+                    required
+                  />
+                </div>
+                <button
+                  className="primary-btn account-primary"
+                  disabled={accountBusy}
+                  type="submit"
+                >
+                  <KeyRound size={18} />
+                  {accountBusy ? "Saving…" : "Save password"}
+                </button>
+                <button
+                  className="text-btn account-link"
+                  type="button"
+                  disabled={accountBusy}
+                  onClick={() => void sendPasswordReset()}
+                >
+                  Email me a password reset link
+                </button>
+              </form>
+            )}
+          </div>
+        </section>
+        <section>
+          <div className="section-head">
             <h2>General</h2>
           </div>
           <div className="settings-group">
@@ -1520,7 +1839,11 @@ function SettingsScreen({
             <div className="setting">
               <span>
                 <strong>Private account</strong>
-                <div className="muted">No sign-in required</div>
+                <div className="muted">
+                  {account.isAnonymous
+                    ? "Private on this device · protection recommended"
+                    : `Protected with ${account.email}`}
+                </div>
               </span>
               <ShieldCheck className="income" size={20} />
             </div>
