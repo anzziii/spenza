@@ -1294,19 +1294,32 @@ function SettingsScreen({
       });
       return;
     }
-    if (result.error) {
+    if (result.authResult.error) {
       setAccountBusy(false);
-      toast.error("Could not sign in", { description: result.error.message });
+      toast.error("Could not sign in", {
+        description: result.authResult.error.message,
+      });
       return;
     }
-    const verifiedSession = result.data.session;
-    const verifiedUser = result.data.user;
+    const verifiedSession = result.authResult.data.session;
+    const verifiedUser = result.authResult.data.user;
     if (!verifiedSession || !verifiedUser) {
       setAccountBusy(false);
       toast.error("Could not verify this account");
       return;
     }
-    if (hasFinancialData && verifiedUser.id !== account.id) {
+    const migratedRecordsMatch =
+      result.recordIds !== null &&
+      transactions.every((item) =>
+        result.recordIds!.transactions.has(item.id),
+      ) &&
+      reserves.every((item) => result.recordIds!.reserves.has(item.id)) &&
+      budgets.every((item) => result.recordIds!.budgets.has(item.id));
+    if (
+      hasFinancialData &&
+      verifiedUser.id !== account.id &&
+      !migratedRecordsMatch
+    ) {
       setAccountBusy(false);
       toast.error("This is a different Spenza account", {
         description:
@@ -1328,7 +1341,7 @@ function SettingsScreen({
     }
     setAccountPassword("");
     toast.success(
-      verifiedUser.id === account.id
+      verifiedUser.id === account.id || migratedRecordsMatch
         ? "Account restored · your records stayed in place"
         : "Signed in · loading your private records",
     );
