@@ -55,7 +55,11 @@ import {
   toMinor,
   totals,
 } from "@/lib/finance";
-import { getSupabase, isSupabaseConfigured } from "@/lib/supabase";
+import {
+  getSupabase,
+  isSupabaseConfigured,
+  verifyPasswordSignIn,
+} from "@/lib/supabase";
 import {
   commitMutation,
   flushPendingMutations,
@@ -1240,26 +1244,59 @@ function SettingsScreen({
 
   const signIn = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (hasFinancialData) {
-      toast.error("Protect this account instead", {
+    setAccountBusy(true);
+    let result: Awaited<ReturnType<typeof verifyPasswordSignIn>>;
+    try {
+      result = await verifyPasswordSignIn(
+        accountEmail.trim().toLowerCase(),
+        accountPassword,
+      );
+    } catch (error) {
+      setAccountBusy(false);
+      toast.error("Could not verify this account", {
         description:
-          "This device already has financial records. Signing into another account is blocked so nothing is left behind.",
+          error instanceof Error ? error.message : "Please try again online.",
       });
-      setAccountMode("protect");
       return;
     }
-    setAccountBusy(true);
-    const result = await supabase!.auth.signInWithPassword({
-      email: accountEmail.trim().toLowerCase(),
-      password: accountPassword,
-    });
-    setAccountBusy(false);
     if (result.error) {
+      setAccountBusy(false);
       toast.error("Could not sign in", { description: result.error.message });
       return;
     }
+    const verifiedSession = result.data.session;
+    const verifiedUser = result.data.user;
+    if (!verifiedSession || !verifiedUser) {
+      setAccountBusy(false);
+      toast.error("Could not verify this account");
+      return;
+    }
+    if (hasFinancialData && verifiedUser.id !== account.id) {
+      setAccountBusy(false);
+      toast.error("This is a different Spenza account", {
+        description:
+          "Your records on this device were not touched. Use “Protect this account” with the email originally linked to these records.",
+        duration: 9000,
+      });
+      return;
+    }
+    const sessionResult = await supabase!.auth.setSession({
+      access_token: verifiedSession.access_token,
+      refresh_token: verifiedSession.refresh_token,
+    });
+    setAccountBusy(false);
+    if (sessionResult.error) {
+      toast.error("Could not finish signing in", {
+        description: sessionResult.error.message,
+      });
+      return;
+    }
     setAccountPassword("");
-    toast.success("Signed in · loading your private records");
+    toast.success(
+      verifiedUser.id === account.id
+        ? "Account restored · your records stayed in place"
+        : "Signed in · loading your private records",
+    );
   };
 
   const setPassword = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -1619,7 +1656,7 @@ function SettingsScreen({
                 </div>
                 <button
                   className="primary-btn account-primary"
-                  disabled={accountBusy || hasFinancialData}
+                  disabled={accountBusy}
                   type="submit"
                 >
                   <LogIn size={18} />
@@ -1627,8 +1664,9 @@ function SettingsScreen({
                 </button>
                 {hasFinancialData && (
                   <p className="account-warning">
-                    This device already contains records. Protect this account
-                    first so they cannot be left behind.
+                    This device contains records. Spenza will verify the account
+                    ID first and will only sign in if these records belong to
+                    that same account.
                   </p>
                 )}
                 <div className="account-actions">
