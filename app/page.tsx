@@ -1211,7 +1211,42 @@ function SettingsScreen({
     const name = displayName.trim();
     const email = accountEmail.trim().toLowerCase();
     if (!name || !email) return;
+    if (!hasFinancialData && accountPassword.length < 8) {
+      toast.error("Use at least 8 characters for your password");
+      return;
+    }
     setAccountBusy(true);
+    if (!hasFinancialData) {
+      const signUpResult = await supabase!.auth.signUp({
+        email,
+        password: accountPassword,
+        options: {
+          data: { display_name: name },
+          emailRedirectTo: window.location.origin,
+        },
+      });
+      setAccountBusy(false);
+      if (signUpResult.error) {
+        toast.error("Account could not be created", {
+          description: signUpResult.error.message,
+        });
+        return;
+      }
+      if (signUpResult.data.user?.identities?.length === 0) {
+        toast.error("That email already has a Spenza account", {
+          description: "Choose “Already protected? Sign in” instead.",
+        });
+        setAccountMode("signin");
+        return;
+      }
+      setAccountPassword("");
+      toast.success("Check your email to finish creating your account", {
+        description:
+          "Confirm the email on this device, then sign in with the password you chose.",
+        duration: 9000,
+      });
+      return;
+    }
     const result = await supabase!.auth.updateUser(
       {
         email,
@@ -1608,17 +1643,39 @@ function SettingsScreen({
                     required
                   />
                 </div>
+                {!hasFinancialData && (
+                  <div className="field">
+                    <label htmlFor="create-password">Password</label>
+                    <input
+                      id="create-password"
+                      type="password"
+                      value={accountPassword}
+                      onChange={(event) =>
+                        setAccountPassword(event.target.value)
+                      }
+                      autoComplete="new-password"
+                      minLength={8}
+                      placeholder="At least 8 characters"
+                      required
+                    />
+                  </div>
+                )}
                 <button
                   className="primary-btn account-primary"
                   disabled={accountBusy}
                   type="submit"
                 >
                   <Mail size={18} />
-                  {accountBusy ? "Sending…" : "Protect my existing data"}
+                  {accountBusy
+                    ? "Sending…"
+                    : hasFinancialData
+                      ? "Protect my existing data"
+                      : "Create account"}
                 </button>
                 <p className="account-note">
-                  We upgrade this exact account—your balances, history and
-                  offline records do not move.
+                  {hasFinancialData
+                    ? "We upgrade this exact account—your balances, history and offline records do not move."
+                    : "Your account will be private and available on any device after email confirmation."}
                 </p>
                 <button
                   className="text-btn account-link"
@@ -1675,7 +1732,9 @@ function SettingsScreen({
                     type="button"
                     onClick={() => setAccountMode("protect")}
                   >
-                    Protect this account
+                    {hasFinancialData
+                      ? "Protect this account"
+                      : "Create an account"}
                   </button>
                   <button
                     className="text-btn muted"
