@@ -298,22 +298,17 @@ export default function SpenzaApp() {
           window.location.pathname,
         );
         if (result.error)
-          toast.error("That sign-in link could not be verified");
+          setAccessError(result.error.message);
       } else {
         const result = await supabase.auth.getSession();
-        session = result.data.session;
-      }
-
-      if (!session) {
-        const result = await supabase.auth.signInAnonymously();
         session = result.data.session;
         if (result.error) setAccessError(result.error.message);
       }
 
       const user = session?.user ?? null;
       setSessionUser(sessionUserFrom(user));
+      if (user) await loadData();
       setLoading(false);
-      if (user) void loadData();
     };
     void bootstrapSession();
     const { data: listener } = supabase.auth.onAuthStateChange(
@@ -403,7 +398,16 @@ export default function SpenzaApp() {
       </div>
     );
   if (!isSupabaseConfigured()) return <ConfigMissing />;
-  if (!sessionUser) return <AccessUnavailable message={accessError} />;
+  if (!sessionUser || sessionUser.isAnonymous)
+    return (
+      <AccountGate
+        account={sessionUser}
+        accessError={accessError}
+        transactions={transactions}
+        reserves={reserves}
+        budgets={budgets}
+      />
+    );
 
   const openTransaction = (type: TransactionType) => {
     setTransactionType(type);
@@ -654,19 +658,317 @@ function ConfigMissing() {
   );
 }
 
-function AccessUnavailable({ message }: { message: string | null }) {
+function AccountGate({
+  account,
+  accessError,
+  transactions,
+  reserves,
+  budgets,
+}: {
+  account: SessionUser | null;
+  accessError: string | null;
+  transactions: Transaction[];
+  reserves: Reserve[];
+  budgets: Budget[];
+}) {
+  const supabase = getSupabase()!;
+  const [mode, setMode] = useState<"signin" | "signup">("signin");
+  const [displayName, setDisplayName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const hasFinancialData =
+    transactions.length > 0 || reserves.length > 0 || budgets.length > 0;
+  const isLegacyAccount = Boolean(account?.isAnonymous && hasFinancialData);
+
+  const signIn = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    let result: Awaited<ReturnType<typeof verifyPasswordSignIn>>;
+    try {
+      result = await verifyPasswordSignIn(
+        email.trim().toLowerCase(),
+        password,
+      );
+    } catch (error) {
+      setBusy(false);
+      toast.error("Could not verify this account", {
+        description:
+          error instanceof Error ? error.message : "Please try again online.",
+      });
+      return;
+    }
+    if (result.authResult.error) {
+      setBusy(false);
+      toast.error("Could not sign in", {
+        description: result.authResult.error.message,
+      });
+      return;
+    }
+    const verifiedSession = result.authResult.data.session;
+    const verifiedUser = result.authResult.data.user;
+    if (!verifiedSession || !verifiedUser) {
+      setBusy(false);
+      toast.error("Could not verify this account");
+      return;
+    }
+    const migratedRecordsMatch =
+      result.recordIds !== null &&
+      transactions.every((item) =>
+        result.recordIds!.transactions.has(item.id),
+      ) &&
+      reserves.every((item) => result.recordIds!.reserves.has(item.id)) &&
+      budgets.every((item) => result.recordIds!.budgets.has(item.id));
+    if (
+      account &&
+      hasFinancialData &&
+      verifiedUser.id !== account.id &&
+      !migratedRecordsMatch
+    ) {
+      setBusy(false);
+      toast.error("This is a different Spenza account", {
+        description:
+          "The records saved on this device were not touched. Create a protected account for these records instead.",
+        duration: 9000,
+      });
+      return;
+    }
+    const sessionResult = await supabase.auth.setSession({
+      access_token: verifiedSession.access_token,
+      refresh_token: verifiedSession.refresh_token,
+    });
+    setBusy(false);
+    if (sessionResult.error) {
+      toast.error("Could not finish signing in", {
+        description: sessionResult.error.message,
+      });
+      return;
+    }
+    setPassword("");
+    toast.success("Signed in · loading your private records");
+  };
+
+  const signUp = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!navigator.onLine) {
+      toast.error("Connect to the internet to create an account");
+      return;
+    }
+    const name = displayName.trim();
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!name || !normalizedEmail) return;
+    if (!isLegacyAccount && password.length < 8) {
+      toast.error("Use at least 8 characters for your password");
+      return;
+    }
+    setBusy(true);
+
+    if (isLegacyAccount) {
+      const result = await supabase.auth.updateUser(
+        {
+          email: normalizedEmail,
+          data: { display_name: name },
+        },
+        { emailRedirectTo: window.location.origin },
+      );
+      setBusy(false);
+      if (result.error) {
+        toast.error("Account could not be protected", {
+          description: result.error.message,
+        });
+        return;
+      }
+      await supabase
+        .from("profiles")
+        .update({ display_name: name })
+        .eq("id", account!.id);
+      toast.success("Check your email to protect these records", {
+        description:
+          "Open the confirmation link on this device. Nothing will be moved or deleted.",
+        duration: 9000,
+      });
+      return;
+    }
+
+    const result = await supabase.auth.signUp({
+      email: normalizedEmail,
+      password,
+      options: {
+        data: { display_name: name },
+        emailRedirectTo: window.location.origin,
+      },
+    });
+    setBusy(false);
+    if (result.error) {
+      toast.error("Account could not be created", {
+        description: result.error.message,
+      });
+      return;
+    }
+    if (result.data.user?.identities?.length === 0) {
+      toast.error("That email already has a Spenza account", {
+        description: "Choose Sign in instead.",
+      });
+      setMode("signin");
+      return;
+    }
+    setPassword("");
+    toast.success("Check your email to finish creating your account", {
+      description:
+        "After confirming, return here and sign in with your password.",
+      duration: 9000,
+    });
+  };
+
+  const resetPassword = async () => {
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail) {
+      toast.error("Enter your email first");
+      return;
+    }
+    setBusy(true);
+    const result = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+      redirectTo: window.location.origin,
+    });
+    setBusy(false);
+    if (result.error) {
+      toast.error("Reset email not sent", {
+        description: result.error.message,
+      });
+      return;
+    }
+    toast.success("Password reset email sent");
+  };
+
   return (
-    <div className="auth">
-      <div className="auth-card">
+    <div className="auth account-gate">
+      <div className="auth-card account-gate-card">
         <Logo theme="dark" />
         <span className="eyebrow">Private by default</span>
-        <h1>Couldn’t open Spenza.</h1>
-        <p>{message ?? "Please check your connection and try again."}</p>
-        <button className="primary-btn" onClick={() => window.location.reload()}>
-          Try again
-        </button>
-        <Toaster theme="dark" position="top-center" richColors />
+        <h1>{mode === "signin" ? "Welcome back." : "Create your account."}</h1>
+        <p>
+          {mode === "signin"
+            ? "Sign in before viewing balances or adding transactions."
+            : isLegacyAccount
+              ? "Protect the records already saved on this device."
+              : "Your money stays private and separate from every other Spenza account."}
+        </p>
+
+        <div className="auth-tabs" role="tablist" aria-label="Account access">
+          <button
+            className={mode === "signin" ? "active" : ""}
+            type="button"
+            role="tab"
+            aria-selected={mode === "signin"}
+            onClick={() => setMode("signin")}
+          >
+            Sign in
+          </button>
+          <button
+            className={mode === "signup" ? "active" : ""}
+            type="button"
+            role="tab"
+            aria-selected={mode === "signup"}
+            onClick={() => setMode("signup")}
+          >
+            {isLegacyAccount ? "Protect records" : "Create account"}
+          </button>
+        </div>
+
+        {mode === "signin" ? (
+          <form className="auth-form" onSubmit={signIn}>
+            <div className="field">
+              <label htmlFor="gate-email">Email</label>
+              <input
+                id="gate-email"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                autoComplete="username"
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="gate-password">Password</label>
+              <input
+                id="gate-password"
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete="current-password"
+                required
+              />
+            </div>
+            <button className="primary-btn" disabled={busy} type="submit">
+              <LogIn size={18} />
+              {busy ? "Signing in…" : "Sign in"}
+            </button>
+            <button
+              className="text-btn auth-text-btn"
+              type="button"
+              disabled={busy}
+              onClick={() => void resetPassword()}
+            >
+              Forgot password?
+            </button>
+          </form>
+        ) : (
+          <form className="auth-form" onSubmit={signUp}>
+            <div className="field">
+              <label htmlFor="gate-name">Profile name</label>
+              <input
+                id="gate-name"
+                value={displayName}
+                onChange={(event) => setDisplayName(event.target.value)}
+                autoComplete="name"
+                maxLength={60}
+                required
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="gate-signup-email">Email</label>
+              <input
+                id="gate-signup-email"
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                autoComplete="email"
+                required
+              />
+            </div>
+            {!isLegacyAccount && (
+              <div className="field">
+                <label htmlFor="gate-signup-password">Password</label>
+                <input
+                  id="gate-signup-password"
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="new-password"
+                  minLength={8}
+                  placeholder="At least 8 characters"
+                  required
+                />
+              </div>
+            )}
+            <button className="primary-btn" disabled={busy} type="submit">
+              <ShieldCheck size={18} />
+              {busy
+                ? "Please wait…"
+                : isLegacyAccount
+                  ? "Protect these records"
+                  : "Create private account"}
+            </button>
+          </form>
+        )}
+
+        {accessError && <p className="form-error">{accessError}</p>}
+        <div className="auth-trust">
+          <ShieldCheck size={16} />
+          Separate account · encrypted connection · offline-ready after sign-in
+        </div>
       </div>
+      <Toaster theme="dark" position="top-center" richColors />
     </div>
   );
 }
@@ -1384,6 +1686,22 @@ function SettingsScreen({
     toast.success("Password reset email sent");
   };
 
+  const signOut = async () => {
+    if (syncState !== "online") {
+      toast.error("Reconnect before signing out", {
+        description: "This keeps any offline changes safely attached to you.",
+      });
+      return;
+    }
+    if (!window.confirm("Sign out on this device?")) return;
+    setAccountBusy(true);
+    const result = await supabase!.auth.signOut({ scope: "local" });
+    setAccountBusy(false);
+    if (result.error) {
+      toast.error("Could not sign out", { description: result.error.message });
+    }
+  };
+
   const update = async (patch: Partial<AppSettings>) => {
     const previous = settings;
     const next = { ...settings, ...patch };
@@ -1793,6 +2111,14 @@ function SettingsScreen({
                   onClick={() => void sendPasswordReset()}
                 >
                   Email me a password reset link
+                </button>
+                <button
+                  className="small-btn account-signout"
+                  type="button"
+                  disabled={accountBusy}
+                  onClick={() => void signOut()}
+                >
+                  Sign out on this device
                 </button>
               </form>
             )}

@@ -895,6 +895,87 @@ textarea:focus-visible {
   color: var(--muted);
   line-height: 1.55;
 }
+.account-gate {
+  align-items: start;
+  overflow-y: auto;
+  padding-top: max(34px, env(safe-area-inset-top));
+  padding-bottom: max(34px, env(safe-area-inset-bottom));
+}
+.account-gate-card {
+  width: min(100%, 460px);
+  background:
+    radial-gradient(circle at 92% 0%, #b7ff2414, transparent 34%),
+    var(--surface);
+  box-shadow:
+    inset 0 1px #ffffff12,
+    0 30px 80px #0009;
+}
+.account-gate-card .logo {
+  width: 148px;
+  height: auto;
+  margin-bottom: 28px;
+}
+.account-gate-card > p {
+  margin-bottom: 22px;
+}
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin: 0 0 20px;
+  padding: 5px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--elevated) 82%, transparent);
+}
+.auth-tabs button {
+  min-height: 42px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 720;
+}
+.auth-tabs button.active {
+  background: color-mix(in srgb, var(--lime) 13%, var(--surface));
+  color: var(--lime);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lime) 20%, transparent);
+}
+.auth-form {
+  display: grid;
+  gap: 14px;
+}
+.auth-form .primary-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin-top: 2px;
+}
+.auth-text-btn {
+  justify-self: center;
+  padding: 7px;
+}
+.auth-trust {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin-top: 22px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: center;
+}
+.auth-trust svg {
+  flex: 0 0 auto;
+  color: var(--lime);
+}
+.account-signout {
+  width: 100%;
+  color: var(--muted);
+}
 .loading {
   min-height: 100dvh;
   display: grid;
